@@ -1,0 +1,1 @@
+{ "name": "Little Library", "short_name": "Library", "start_url": "/", "display": "standalone", "background_color": "#9db8a0", "theme_color": "#9db8a0", "icons": [ { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }, { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" } ] }

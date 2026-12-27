@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Little Library</title>
+<meta name="description" content="A little library to share with friends. Open the door, borrow a book, leave one you love.">
+<meta name="theme-color" content="#9db8a0">
+<link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon-192.png"><link rel="apple-touch-icon" href="/icon-192.png">
+<meta property="og:title" content="Little Library"><meta property="og:description" content="Open the door, borrow a book, leave one you love."><meta property="og:image" content="/share.jpg">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gaegu:wght@400;700&family=Libre+Franklin:wght@400;500;600;800&family=Newsreader:opsz,wght@6..72,400;6..72,500;6..72,600&display=swap">
+</head><body>
+<canvas id="stage" aria-label="A little red library box on a post. Use the keys below."></canvas>
+
+<button id="people" class="k" aria-label="People and invites" hidden><i data-i="people"></i></button>
+<p id="hint" aria-live="polite">Opening the library</p>
+<nav id="sr" aria-label="Books on the shelf" hidden></nav>
+<aside id="panel" hidden aria-label="Book details"></aside>
+<div id="pager" hidden><button id="pp" class="k dk" aria-label="Previous box"><i data-i="left"></i></button><span id="pn"></span><button id="pg" class="k dk" aria-label="Next box"><i data-i="right"></i></button></div>
+<div id="deck"><button id="snd" class="k" aria-pressed="true"><i></i></button><button id="go" class="k or">open door</button><button id="add" class="k ye" aria-label="Add a book"><i data-i="cam"></i></button></div>
+
+<main id="list" hidden>
+  <div class="wrap">
+    <div class="tools"><input id="q" type="search" placeholder="Search title, author, genre or note" aria-label="Search the library">
+      <select id="sort" aria-label="Sort"><option value="new">Newest first</option><option value="title">By title</option><option value="author">By author</option></select>
+      <select id="show" aria-label="Show"><option value="">All books</option><option value="in">On the shelf</option><option value="out">Borrowed</option></select></div>
+    <p id="found"></p><ol id="rows"></ol>
+  </div>
+</main>
+
+<dialog id="dlg" aria-labelledby="dt" tabindex="-1" autofocus>
+  <form id="form" novalidate data-s="pick">
+    <header><div><h2 id="dt">Add a book</h2><p id="status" aria-live="polite"></p></div><button type="button" id="dx" class="x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+    <div id="body">
+      <section id="pick">
+        <label class="big cam"><input type="file" id="fcam" accept="image/*" capture="environment"><i data-i="cam"></i>take a photo</label>
+        <label class="line"><input type="file" id="ffile" accept="image/*">choose a photo</label>
+        <button type="button" id="typeit" class="plain">Type it in</button>
+      </section>
+      <section id="crop" hidden>
+        <div id="stagebox"><canvas id="shot"></canvas><svg id="quad"><polygon/></svg></div>
+        <div class="pills"><button type="button" id="rotp">Rotate</button><button type="button" id="again">Retake</button></div>
+      </section>
+      <section id="fields" hidden>
+        <div class="card"><canvas id="flat"></canvas>
+          <div><label class="f"><span>Title</span><textarea id="b-title" rows="1" maxlength="160" autocomplete="off"></textarea></label>
+          <label class="f"><span>Author</span><textarea id="b-author" rows="1" maxlength="120" autocomplete="off"></textarea></label></div></div>
+        <div class="pills"><button type="button" id="adj">Adjust crop</button><button type="button" id="swap">New photo</button><button type="button" id="read" hidden>Read cover again</button></div>
+        <label class="f"><span>Note for the next reader</span><textarea id="b-note" rows="2" maxlength="280" placeholder="Why you loved it, who it's for"></textarea></label>
+        <details id="more"><summary>More details<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></summary><div>
+          <div class="three"><label class="f"><span>Year</span><input id="b-year" inputmode="numeric" maxlength="5" autocomplete="off"></label><label class="f"><span>Pages</span><input id="b-pages" inputmode="numeric" maxlength="5" autocomplete="off"></label><label class="f"><span>Spine</span><input id="b-color" type="color" value="#3c5a78"></label></div>
+          <label class="f"><span>Genre</span><input id="b-genre" maxlength="40" autocomplete="off"></label>
+          <label class="f"><span>About</span><textarea id="b-blurb" rows="3" maxlength="600"></textarea></label></div></details>
+      </section>
+    </div>
+    <footer id="foot" hidden><p id="err" role="alert"></p><button type="button" id="del" class="line" hidden></button><button id="save" class="big">put it on the shelf</button></footer>
+  </form>
+</dialog>
+<dialog id="ndlg" aria-labelledby="nt"><form id="nform"><header><h2 id="nt">Name on the box</h2><button type="button" id="nx" class="x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header><label class="f"><span>Name</span><input id="n-name" maxlength="40" autocomplete="off"></label><button class="big">save</button><p id="cred">Trees, shrubs and grasses by <a href="https://sketchfab.com/lolipop_1707">LOLIPOP</a>, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</p></form></dialog>
+<dialog id="adlg" class="sheet" aria-labelledby="at" tabindex="-1"><header><div><h2 id="at">Come in</h2><p class="sub">Sign in so friends know who left each book.</p></div><button type="button" class="x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <div class="in"><button type="button" id="google" class="line wide">continue with Google</button><form id="mailform" hidden><label class="f"><span>Or by email</span><input id="a-mail" type="email" autocomplete="email" required></label><button class="big wide">email me a link</button></form><p id="aerr" role="status"></p></div></dialog>
+<dialog id="sdlg" class="sheet" aria-labelledby="st"><header><div><h2 id="st">Put up the box</h2><p class="sub">You'll look after it. Friends join with a link from you.</p></div><button type="button" class="x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <form id="sform" class="in"><label class="f"><span>Name on the box</span><input id="s-name" maxlength="40" value="Our little library" autocomplete="off"></label><button class="big wide">put it up</button></form></dialog>
+<dialog id="pdlg" class="sheet" aria-labelledby="pt" tabindex="-1"><header><h2 id="pt">Who shares the box</h2><button type="button" class="x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <form id="pform" class="in"><ul id="plist"></ul><label class="f"><span>Your name</span><input id="p-name" maxlength="40" autocomplete="off"></label><button type="button" id="invite" class="big wide">invite a friend</button><button type="button" id="signout" class="plain">Sign out</button></form></dialog>
+<div id="toast" role="status"></div>
+<script type="module" src="/src/main.js"></script>
+</body></html>
