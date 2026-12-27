@@ -3,24 +3,35 @@
 import { createClient } from '@supabase/supabase-js';
 
 const URL_ = import.meta.env.VITE_SUPABASE_URL, KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
-const EMAIL = import.meta.env.VITE_EMAIL_SIGN_IN === 'on', CACHE = 'little-library-cache';
+const CACHE = 'little-library-cache';
 const sb = URL_ && KEY ? createClient(URL_, KEY, { auth: { storageKey: 'little-library-auth', flowType: 'pkce' } }) : null;
 const ok = ({ data, error }) => { if (error) throw error; return data; };
 const uuid = () => crypto.randomUUID();
 const row = b => ({ title: b.title, author: b.author, year: b.year, pages: b.pages, genre: b.genre, blurb: b.blurb, note: b.note, color: b.color, ...(b.aspect ? { aspect: b.aspect } : {}), ...(b.cover ? { cover_path: b.cover } : {}) });
 
-export const store = { demo: !sb, email: EMAIL, me: null, lib: null };
+export const store = { demo: !sb, me: null, lib: null };
 let lib = null, listen = () => {}, channel = null, stale = false;
 const tell = () => { store.lib = lib; try { if (lib) localStorage.setItem(CACHE, JSON.stringify({ me: store.me, lib })); else localStorage.removeItem(CACHE); } catch {} listen(lib); };
 const sort = () => lib.books.sort((a, b) => a.addedAt - b.addedAt || (a.id < b.id ? -1 : 1));
 
-/* an invite link is https://site/?join=TOKEN. Keep it through the trip to Google and back. */
+/* an invite link is https://site/?join=TOKEN. Your own private link is https://site/#key=KEY; what follows # is never sent to a server log. */
 const TOKEN = 'little-library-invite';
-{ const q = new URLSearchParams(location.search), t = q.get('join'); if (t && /^[0-9a-f]{32}$/.test(t)) { try { localStorage.setItem(TOKEN, t); } catch {} history.replaceState(null, '', location.pathname); } }
+let key = location.hash.match(/^#key=([0-9a-f]{64})$/)?.[1];
+{ const t = new URLSearchParams(location.search).get('join'); if (t && /^[0-9a-f]{32}$/.test(t)) { try { localStorage.setItem(TOKEN, t); } catch {} } if (t || key) history.replaceState(null, '', location.pathname); }
 const invite = { get: () => { try { return localStorage.getItem(TOKEN); } catch { return null; } }, clear: () => { try { localStorage.removeItem(TOKEN); } catch {} } };
-store.previewInvite = async () => { const t = invite.get(); return sb && t ? ok(await sb.rpc('preview_invite', { invite: t })) : null; };
+/* null: no invite. false: it has run out. Otherwise { library, from, role } */
+store.previewInvite = async () => { const t = invite.get(); if (!sb || !t) return null; const v = ok(await sb.rpc('preview_invite', { invite: t })); if (!v) invite.clear(); return v || false; };
 
-/* states passed to `onState`: 'out' (signed out), 'none' (signed in, no library yet), 'closed' (needs an invite), 'in' */
+/* ask the door for a one-time token and swap it for a session */
+async function door(body) {
+  const r = await fetch('/api/door', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const v = await r.json().catch(() => ({})); if (!r.ok) throw { code: r.status, message: v.error };
+  if (v.token_hash) ok(await sb.auth.verifyOtp({ type: 'email', token_hash: v.token_hash })); return !!v.token_hash;
+}
+store.join = async name => { await door({ invite: invite.get(), name }); invite.clear(); };
+store.privateLink = async () => sb ? `${location.origin}/#key=${ok(await sb.rpc('my_key'))}` : location.origin + '/#key=demo';
+
+/* states passed to `onState`: 'out' (not in yet), 'closed' (was taken out of the library), 'in' */
 store.start = async (onLibrary, onState) => {
   listen = onLibrary;
   if (!sb) { demo(); onState('in'); tell(); return; }
@@ -29,11 +40,15 @@ store.start = async (onLibrary, onState) => {
   const enter = async session => {
     if (!session) { store.me = null; lib = null; tell(); hush(); onState('out'); return; }
     store.me = session.user.id;
-    const t = invite.get(); let bad = false;
-    if (t) { try { ok(await sb.rpc('accept_invite', { invite: t })); invite.clear(); } catch (e) { if (e.code === 'P0002') { invite.clear(); bad = true; } else throw e; } }
     await reload();
-    if (lib) { onState('in'); hear(); } else onState(ok(await sb.rpc('library_exists')) ? 'closed' : 'none', bad);
+    if (lib) { invite.clear(); onState('in'); hear(); }
+    else if (invite.get()) await sb.auth.signOut({ scope: 'local' }); /* taken out, then invited again: start afresh */
+    else onState('closed');
   };
+  /* a private link wins. Otherwise, if this browser forgot the session, the cookie brings it back. */
+  if (key) await sb.auth.signOut({ scope: 'local' });
+  if (key || !(await sb.auth.getSession()).data.session) await door(key ? { key } : {}).catch(e => { if (!lib) console.warn('door', e); });
+  key = null;
   const { data: { session } } = await sb.auth.getSession();
   let who = session?.user.id ?? null;
   sb.auth.onAuthStateChange((e, s) => { const id = s?.user.id ?? null; if (e === 'INITIAL_SESSION' || id === who) return; who = id; setTimeout(() => enter(s).catch(x => onState('error', x))); });
@@ -53,12 +68,6 @@ async function hear() {
     if (p.table === 'books' && p.operation === 'DELETE') { lib.books = lib.books.filter(b => b.id !== book); tell(); } else freshen(book).catch(() => { stale = true; });
   }).subscribe(s => { if (s === 'SUBSCRIBED') { if (joined) reload().catch(() => {}); joined = true; } else if (s !== 'CLOSED') stale = true; });
 }
-
-/* sign in, sign out */
-store.google = () => sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin } }).then(ok);
-store.emailLink = email => sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin } }).then(ok);
-store.signOut = () => sb.auth.signOut({ scope: 'local' });
-store.startLibrary = async name => { ok(await sb.rpc('start_library', { library_name: name })); await reload(); hear(); };
 
 /* books */
 store.add = async b => { const id = b.id || uuid();
@@ -86,7 +95,7 @@ store.readCover = async blob => { if (!sb) return null; const { data: { session 
 /* people */
 store.renameLibrary = async name => { if (sb && !ok(await sb.from('libraries').update({ name }).eq('id', lib.id).select('id')).length) throw { code: '42501' }; lib.name = name; tell(); };
 store.renameMe = async name => { if (sb) ok(await sb.from('profiles').update({ name }).eq('id', store.me)); lib.members.find(m => m.id === store.me).name = name; tell(); };
-store.inviteLink = async () => { if (!sb) return location.origin + '/?join=demo'; const live = ok(await sb.from('invites').select('token,uses,max_uses,expires_at').eq('library_id', lib.id).order('expires_at', { ascending: false }).limit(1))[0];
+store.inviteLink = async () => { if (!sb) return location.origin + '/?join=demo'; const live = ok(await sb.from('invites').select('token,uses,max_uses,expires_at').eq('library_id', lib.id).eq('role', 'member').order('expires_at', { ascending: false }).limit(1))[0];
   /* reuse a link that still has a week and a few places left */
   const good = live && live.uses < live.max_uses - 3 && Date.parse(live.expires_at) > Date.now() + 6048e5; const token = good ? live.token : ok(await sb.from('invites').insert({ library_id: lib.id }).select('token').single()).token; return `${location.origin}/?join=${token}`; };
 store.removeMember = async id => { if (sb) ok(await sb.from('members').delete().eq('library_id', lib.id).eq('user_id', id)); lib.members = lib.members.filter(m => m.id !== id); tell(); };

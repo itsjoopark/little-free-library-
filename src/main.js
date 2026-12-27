@@ -36,7 +36,7 @@ let lastW=0;function layout(){if(innerWidth!==lastW){lastW=innerWidth;document.d
 function rects(){const p=$('panel').getBoundingClientRect(),tall=document.documentElement.classList.contains('tall'),d=innerHeight-$('deck').getBoundingClientRect().top,r=tall?{x:0,y:10,w:innerWidth,h:p.top-10}:{x:0,y:20,w:p.left,h:innerHeight-20-d};L?.setRect({...r,h:Math.max(110,r.h-(seen('flip')?0:30)),area:tall?{w:innerWidth,h:p.top+2}:{w:p.left+2,h:innerHeight}});$('hint').style.top=cur?r.y+r.h-38+'px':'';$('hint').style.left=cur?r.w/2+'px':''}
 function paint(){
   const f=!!cur&&view==='shelf',l=view==='list',o=mode==='open'&&!f&&!l;document.body.className=l?'list':f?'focus':mode;show('list',l);show('panel',f);
-  $('go').textContent=gate==='out'?'come in':gate?'set it up':f?(L?'put it back':'back to the list'):o?'close door':'open door';if(gate==='closed')$('go').textContent='sign out';if(gate==='error')$('go').textContent='try again';show('go',!l||!!gate);show('add',!gate&&loaded);show('people',!gate&&loaded);show('pager',o&&L.pages>1);
+  $('go').textContent=gate==='out'?'come in':f?(L?'put it back':'back to the list'):o?'close door':'open door';if(gate==='error')$('go').textContent='try again';show('go',gate?gate==='error'||(gate==='out'&&invited):!l);show('add',!gate&&loaded);show('people',!gate&&loaded);show('pager',o&&L.pages>1);
   const h=gate?gateHint:lastErr||(!loaded?'Opening the library':!books.length&&!l?'Nothing inside yet. Add the first book.':f?(seen('flip')||!L?'':'Tap the book to look inside'):o&&!seen('pick')?'Tap a book':'');$('hint').textContent=h;show('hint',!!h);
   if(L){L.paused=l;$('pn').textContent=`${L.page+1}/${L.pages}`;L.setMode(!l&&(cur||mode==='open')?'open':mode);shelfList(o)}
   if(f)rects();else rectsOff()}
@@ -76,16 +76,20 @@ function onLibrary(lib){if(!lib){loaded=false;books=[];names={};L?.setBooks([]);
   const n=arriving&&by(arriving)?arriving:null;if(n)arriving=null;L?.setBooks([...books],n);layout();refresh();if($('pdlg').open)people()}
 let named=false;
 
-/* the gate: signed out, no library yet, or no invite */
-let gate=null,gateHint='';
-async function onState(s,x){gate=s==='in'?null:s;if(gate)mode='closed';
-  if(s==='out'){gateHint='';paint();const v=await store.previewInvite().catch(()=>null);if(gate!=='out')return;gateHint=v?`${v.from||'A friend'} invited you to ${v.library}`:'';if(v){libName=v.library;L?.setName(libName)}}
-  if(s==='closed')gateHint=x?'That invite has run out. Ask for a new link.':'You need an invite link from a friend to come in.';if(s==='none')gateHint='Nobody has put up the box yet.';if(s==='error'){console.error(x);gateHint="Can't reach the library."}
+/* the gate: you come in with an invite */
+let gate=null,gateHint='',invited=false;
+async function onState(s,x){gate=s==='in'?null:s;if(gate)mode='closed';invited=false;
+  if(s==='out'){gateHint='';paint();let v;try{v=await store.previewInvite()}catch(e){return onState('error',e)}if(gate!=='out')return;invited=!!v;
+    gateHint=v?v.role==='owner'?'Your library is ready':`${v.from||'A friend'} invited you to ${v.library}`:v===false?'That invite has run out. Ask for a new link.':'Friends come in with an invite link';if(v){libName=v.library;L?.setName(libName)}}
+  if(s==='closed')gateHint='You need a new invite link to come in.';if(s==='error'){console.error(x);gateHint="Can't reach the library."}
   paint();if(s==='in'&&$('adlg').open)$('adlg').close()}
-function knock(){if(gate==='none')return $('sdlg').showModal();if(gate==='closed')return void store.signOut();if(gate!=='out')return location.reload();show('mailform',store.email);$('aerr').textContent='';$('adlg').showModal();$('adlg').focus()}
+function knock(){if(gate==='error')return location.reload();if(!invited)return;$('aerr').textContent='';$('adlg').showModal()}
 /* who shares the box */
 function people(){const o=store.lib.role==='owner';show('invite',o);$('plist').replaceChildren(...store.lib.members.map(m=>el('li',{},el('b',{textContent:m.name[0]?.toUpperCase()||'?'}),el('span',{textContent:m.id===me?`${m.name} (you)`:m.name}),o&&m.role!=='owner'?el('button',{type:'button',className:'plain',textContent:'Remove',onclick:async e=>{const t=e.currentTarget;if(t.dataset.sure){try{await store.removeMember(m.id);people()}catch(x){toast(why(x))}}else{t.dataset.sure=1;t.textContent='Sure?'}}}):'')));if(document.activeElement!==$('p-name'))$('p-name').value=names[me]||''}
-async function share(){const b=$('invite');b.disabled=true;try{const url=await store.inviteLink(),d={title:libName,text:`Come and leave a book in ${libName}`,url};if(navigator.share&&matchMedia('(hover:none)').matches)await navigator.share(d).catch(()=>{});else{await navigator.clipboard.writeText(url);b.textContent='link copied';setTimeout(()=>b.textContent='invite a friend',2500)}}catch(e){toast(why(e))}b.disabled=false}
+/* Safari only lets a copy through if it starts in the tap itself, so hand it the promise */
+const copy=p=>window.ClipboardItem&&navigator.clipboard.write?navigator.clipboard.write([new ClipboardItem({'text/plain':p.then(t=>new Blob([t],{type:'text/plain'}))})]):p.then(t=>navigator.clipboard.writeText(t));
+async function share(){const b=$('invite');b.disabled=true;try{if(navigator.share&&matchMedia('(hover:none)').matches)await navigator.share({title:libName,text:`Come and leave a book in ${libName}`,url:await store.inviteLink()}).catch(()=>{});else{await copy(store.inviteLink());b.textContent='link copied';setTimeout(()=>b.textContent='invite a friend',2500)}}catch(e){toast(why(e))}b.disabled=false}
+async function another(){const b=$('another');try{await copy(store.privateLink());b.textContent='Link copied. Keep it to yourself.';setTimeout(()=>b.textContent='Use on another device',4000)}catch(e){toast("Couldn't copy the link. Try again.")}}
 
 async function boot(){
   if(L)await Promise.race([Promise.all(['600 40px Newsreader','400 40px Newsreader','800 40px "Libre Franklin"','500 30px "Libre Franklin"','400 40px Gaegu','700 40px Gaegu'].map(f=>document.fonts.load(f))),new Promise(r=>setTimeout(r,1500))]).catch(()=>{});
@@ -171,11 +175,10 @@ $('dlg').ondragover=e=>{e.preventDefault();$('dlg').classList.add('over')};$('dl
 addEventListener('paste',e=>{const f=[...(e.clipboardData?.files||[])].find(f=>f.type.startsWith('image/'));if(f&&$('dlg').open){e.preventDefault();take(f)}});
 for(const d of document.querySelectorAll('dialog'))d.querySelector('.x')?.addEventListener('click',()=>d.close());
 $('nform').onsubmit=async e=>{e.preventDefault();const n=$('n-name').value.trim();if(!n)return;try{await store.renameLibrary(n);$('ndlg').close()}catch(x){toast(why(x))}};
-$('people').onclick=()=>{people();$('pdlg').showModal();$('pdlg').focus()};$('invite').onclick=share;$('signout').onclick=()=>{$('pdlg').close();if(!store.demo)store.signOut()};
+$('people').onclick=()=>{people();$('pdlg').showModal();$('pdlg').focus()};$('invite').onclick=share;$('another').onclick=another;
 $('p-name').onchange=async e=>{const n=e.target.value.trim();if(n&&n!==names[me])try{await store.renameMe(n);people();toast('Saved.')}catch(x){toast(why(x))}};$('pform').onsubmit=e=>{e.preventDefault();$('p-name').blur()};
-$('google').onclick=()=>store.google().catch(()=>{$('aerr').textContent="Google sign-in isn't available right now. Try again in a moment."});
-$('mailform').onsubmit=async e=>{e.preventDefault();const m=$('a-mail').value.trim();if(!m)return;try{await store.emailLink(m);$('aerr').textContent=`Check ${m} for a link.`}catch{$('aerr').textContent="Couldn't send that. Check the address and try again."}};
-$('sform').onsubmit=async e=>{e.preventDefault();try{await store.startLibrary($('s-name').value.trim());$('sdlg').close();onState('in')}catch(x){console.error(x);toast(/invite/.test(x?.message)?'Someone else put up the box first. Ask them for an invite.':why(x))}};
+$('aform').onsubmit=async e=>{e.preventDefault();const n=$('a-name').value.trim(),b=$('a-go');if(!n)return $('a-name').focus();b.disabled=true;$('aerr').textContent='';
+  try{await store.join(n)}catch(x){console.error(x);$('aerr').textContent=x?.message==='invite'?'That invite has run out. Ask for a new link.':"That didn't work. Try again in a moment."}b.disabled=false};
 addEventListener('keydown',e=>{if(document.querySelector('dialog[open]')||/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)||view!=='shelf')return;if(e.key==='Escape'&&mode==='open')back();const d={ArrowRight:1,ArrowLeft:-1}[e.key];if(d&&cur){e.preventDefault();turn(d)}else if(d&&mode==='open'&&L.pages>1)box(d)});
 let wheelT=0;$('stage').addEventListener('wheel',e=>{if(!cur||Math.abs(e.deltaY)<12)return;const n=performance.now();if(n-wheelT<650)return;wheelT=n;turn(e.deltaY>0?1:-1)},{passive:true});
 addEventListener('resize',()=>{layout();paint();if(shot)place()});
