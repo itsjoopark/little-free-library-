@@ -10,7 +10,7 @@ const uuid = () => crypto.randomUUID();
 const row = b => ({ title: b.title, author: b.author, year: b.year, pages: b.pages, genre: b.genre, blurb: b.blurb, note: b.note, color: b.color, ...(b.aspect ? { aspect: b.aspect } : {}), ...(b.cover ? { cover_path: b.cover } : {}) });
 
 export const store = { demo: !sb, me: null, lib: null };
-let lib = null, listen = () => {}, channel = null, stale = false;
+let lib = null, listen = () => {}, state = () => {}, channel = null, stale = false;
 const tell = () => { store.lib = lib; try { if (lib) localStorage.setItem(CACHE, JSON.stringify({ me: store.me, lib })); else localStorage.removeItem(CACHE); } catch {} listen(lib); };
 const sort = () => lib.books.sort((a, b) => a.addedAt - b.addedAt || (a.id < b.id ? -1 : 1));
 
@@ -19,6 +19,8 @@ const TOKEN = 'little-library-invite';
 let key = location.hash.match(/^#key=([0-9a-f]{64})$/)?.[1];
 { const t = new URLSearchParams(location.search).get('join'); if (t && /^[0-9a-f]{32}$/.test(t)) { try { localStorage.setItem(TOKEN, t); } catch {} } if (t || key) history.replaceState(null, '', location.pathname); }
 const invite = { get: () => { try { return localStorage.getItem(TOKEN); } catch { return null; } }, clear: () => { try { localStorage.removeItem(TOKEN); } catch {} } };
+/* a private link pasted into a tab that's already open */
+addEventListener('hashchange', () => /^#key=/.test(location.hash) && location.reload());
 /* null: no invite. false: it has run out. Otherwise { library, from, role } */
 store.previewInvite = async () => { const t = invite.get(); if (!sb || !t) return null; const v = ok(await sb.rpc('preview_invite', { invite: t })); if (!v) invite.clear(); return v || false; };
 
@@ -33,7 +35,7 @@ store.privateLink = async () => sb ? `${location.origin}/#key=${ok(await sb.rpc(
 
 /* states passed to `onState`: 'out' (not in yet), 'closed' (was taken out of the library), 'in' */
 store.start = async (onLibrary, onState) => {
-  listen = onLibrary;
+  listen = onLibrary; state = onState;
   if (!sb) { demo(); onState('in'); tell(); return; }
   /* show the last known shelf at once, then catch up */
   try { const c = JSON.parse(localStorage.getItem(CACHE)); if (c?.lib?.books) { store.me = c.me; lib = c.lib; store.lib = lib; listen(lib); } } catch {}
@@ -56,7 +58,7 @@ store.start = async (onLibrary, onState) => {
   document.addEventListener('visibilitychange', () => { if (!document.hidden && stale && store.me) { stale = false; reload().catch(() => { stale = true; }); } });
   addEventListener('online', () => store.me && reload().catch(() => {}));
 };
-async function reload() { lib = ok(await sb.rpc('get_library')); if (lib) sort(); tell(); }
+async function reload() { const had = !!lib; lib = ok(await sb.rpc('get_library')); if (lib) sort(); tell(); if (had && !lib && channel) { hush(); state('closed'); } }
 async function freshen(id) { const b = ok(await sb.rpc('get_book', { book: id })); if (!lib) return; const i = lib.books.findIndex(x => x.id === id); if (!b) { if (i >= 0) lib.books.splice(i, 1); } else if (i < 0) lib.books.push(b); else lib.books[i] = b; sort(); tell(); }
 function hush() { if (channel) { sb.removeChannel(channel); channel = null; } }
 async function hear() {
